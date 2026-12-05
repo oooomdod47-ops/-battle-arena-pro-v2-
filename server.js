@@ -564,6 +564,61 @@ io.on('connection', socket => {
   socket.join(user.team);
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`BATTLE ARENA PRO V2 running on port ${PORT}`);
-});
+async function bootstrapAdmin() {
+  const username = String(process.env.ADMIN_USERNAME || '').trim();
+  const password = String(process.env.ADMIN_PASSWORD || '');
+
+  if (!username || password.length < 12) {
+    console.log('Admin bootstrap skipped: set ADMIN_USERNAME and ADMIN_PASSWORD');
+    return;
+  }
+
+  if (!/^[\\p{L}\\p{N}_]{3,20}$/u.test(username)) {
+    throw new Error('Invalid ADMIN_USERNAME');
+  }
+
+  const users = readUsers();
+
+  if (users.some(u => u.role === 'admin')) {
+    console.log('Admin already exists; bootstrap skipped');
+    return;
+  }
+
+  let admin = users.find(
+    u => u.username.toLowerCase() === username.toLowerCase()
+  );
+
+  if (admin) {
+    admin.role = 'admin';
+    admin.status = 'approved';
+    admin.team = null;
+    admin.pendingTeam = null;
+  } else {
+    admin = {
+      id: crypto.randomUUID(),
+      username,
+      role: 'admin',
+      team: null,
+      pendingTeam: null,
+      status: 'approved',
+      points: 0,
+      createdAt: new Date().toISOString()
+    };
+    users.push(admin);
+  }
+
+  admin.passwordHash = await bcrypt.hash(password, 12);
+  saveJSON(usersFile, users);
+  console.log('Initial admin account created successfully');
+}
+
+bootstrapAdmin()
+  .then(() => {
+    server.listen(PORT, '0.0.0.0', () => {
+      console.log(`BATTLE ARENA PRO V2 running on port ${PORT}`);
+    });
+  })
+  .catch(err => {
+    console.error('Admin initialization failed:', err.message);
+    process.exit(1);
+  });
