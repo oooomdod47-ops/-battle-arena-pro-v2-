@@ -3,6 +3,7 @@ const http = require('http');
 const helmet = require('helmet');
 const session = require('express-session');
 const bcrypt = require('bcryptjs');
+const { rateLimit } = require('express-rate-limit');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -132,7 +133,23 @@ app.get('/api/me', requireLogin, (req, res) => {
   res.json({ user: publicUser(req.currentUser) });
 });
 
-app.post('/api/login', async (req, res) => {
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'محاولات كثيرة. حاول بعد 15 دقيقة.' }
+});
+
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { error: 'طلبات تسجيل كثيرة. حاول لاحقاً.' }
+});
+
+app.post('/api/login', loginLimiter, async (req, res) => {
   try {
     const username = String(req.body.username || '').trim();
     const password = String(req.body.password || '');
@@ -185,7 +202,7 @@ function getMessages() {
 }
 
 // التسجيل
-app.post('/api/register', async (req, res) => {
+app.post('/api/register', registerLimiter, async (req, res) => {
   try {
     const username = String(req.body.username || '').trim();
     const password = String(req.body.password || '');
