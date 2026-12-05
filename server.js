@@ -13,15 +13,30 @@ const server = http.createServer(app);
 const io = new Server(server);
 
 const PORT = process.env.PORT || 3000;
-const dataDir = path.join(__dirname, 'migration', 'old-data');
+const oldDataDir = path.join(__dirname, 'migration', 'old-data');
+const dataDir = process.env.DATA_DIR || (
+  fs.existsSync(oldDataDir) ? oldDataDir : path.join(__dirname, 'data')
+);
+fs.mkdirSync(dataDir, { recursive: true });
+
 const usersFile = path.join(dataDir, 'users.json');
 const messagesFile = path.join(dataDir, 'messages.json');
 const secretFile = path.join(dataDir, '.session-secret');
 
-if (!fs.existsSync(usersFile)) throw new Error('Old users data missing');
-if (!fs.existsSync(secretFile)) throw new Error('Session secret missing');
+if (!fs.existsSync(usersFile)) {
+  fs.writeFileSync(usersFile, '[]', { mode: 0o600 });
+}
+if (!fs.existsSync(messagesFile)) {
+  fs.writeFileSync(messagesFile, JSON.stringify({
+    chat: { boys: [], girls: [] },
+    challenges: []
+  }, null, 2), { mode: 0o600 });
+}
 
-const secret = fs.readFileSync(secretFile, 'utf8').trim();
+const secret = process.env.SESSION_SECRET ||
+  (fs.existsSync(secretFile)
+    ? fs.readFileSync(secretFile, 'utf8').trim()
+    : crypto.randomBytes(32).toString('hex'));
 
 function readJSON(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
