@@ -573,7 +573,7 @@ async function bootstrapAdmin() {
     return;
   }
 
-  if (!/^[\\p{L}\\p{N}_]{3,20}$/u.test(username)) {
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) {
     throw new Error('Invalid ADMIN_USERNAME');
   }
 
