@@ -514,6 +514,19 @@ startQuiz();
 
   function showMessage(t){ msg.textContent = t; }
 
+  function showWelcome(selectedTeam){
+    const girl = selectedTeam === 'girls';
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(3,5,18,.94);backdrop-filter:blur(12px)';
+    const card = document.createElement('div');
+    card.style.cssText = 'width:min(430px,100%);padding:38px 22px;text-align:center;border-radius:25px;background:linear-gradient(145deg,#11182d,#080c1b);border:1px solid '+(girl?'#ff70cb':'#00d9ff')+';box-shadow:0 0 35px '+(girl?'#ff70cb55':'#00d9ff55')+';color:white';
+    card.innerHTML = '<div style="font-size:55px;margin-bottom:18px">'+(girl?'👑💗':'⚔️💙')+'</div><h2 style="font-size:25px;color:'+(girl?'#ff70cb':'#00d9ff')+';margin:0 0 14px">'+(girl?'أهلاً بيكي في كوكب الفتيات':'أهلاً بيك في كوكب الأبطال')+'</h2><p style="color:#d5d9e8;margin:0">تم إنشاء حسابك بنجاح 🎉</p><div style="margin:22px auto 0;width:65px;height:4px;border-radius:8px;background:'+(girl?'#ff70cb':'#00d9ff')+'"></div>';
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+    overlay.animate([{opacity:0},{opacity:1}],{duration:500,fill:'forwards'});
+    setTimeout(()=>{const a=overlay.animate([{opacity:1},{opacity:0}],{duration:450,fill:'forwards'});a.onfinish=()=>overlay.remove()},3500);
+  }
+
   async function request(url, body){
     const r = await fetch(url, {
       method: body ? 'POST' : 'GET',
@@ -645,6 +658,7 @@ startQuiz();
     try {
       showMessage('جاري إرسال طلب الانضمام...');
       await request('/api/register', {username, password, team:teamChoice});
+      showWelcome(teamChoice);
       showMessage('تم إنشاء الحساب وإرسال طلبك. انتظر موافقة مشرف الفريق، ثم سجّل الدخول.');
     } catch(e) {
       showMessage(e.message);
