@@ -44,7 +44,8 @@ function publicUser(user) {
     role: user.role,
     team: user.team,
     status: user.status,
-    pendingTeam: user.pendingTeam || null
+    pendingTeam: user.pendingTeam || null,
+    points: Number(user.points || 0)
   };
 }
 
@@ -411,6 +412,127 @@ app.post('/api/challenges/:id/answer', requireLogin, requireApprovedTeam, (req, 
 });
 
 // ===== END RESTORED FEATURES =====
+
+
+
+// ===== BATTLE_SERVER_POINTS_V1 =====
+
+const quizQuestions = [
+  ['ما عاصمة مصر؟', ['القاهرة', 'الإسكندرية', 'أسوان'], 0],
+  ['كم عدد أيام الأسبوع؟', ['5', '7', '10'], 1],
+  ['ما الكوكب الأحمر؟', ['المريخ', 'الزهرة', 'زحل'], 0],
+  ['ناتج 9 × 8؟', ['63', '72', '81'], 1],
+  ['ما أكبر محيط؟', ['الهندي', 'الأطلسي', 'الهادئ'], 2],
+  ['كم ضلعًا للمثلث؟', ['3', '4', '5'], 0],
+  ['ما الحيوان المعروف بملك الغابة؟', ['الفيل', 'الأسد', 'الحصان'], 1],
+  ['ما لغة بناء صفحات الويب؟', ['HTML', 'Python', 'SQL'], 0],
+  ['كم دقيقة في الساعة؟', ['30', '60', '100'], 1],
+  ['ما أقرب نجم للأرض؟', ['الشمس', 'سيريوس', 'النجم القطبي'], 0],
+  ['ما ناتج 12 + 15؟', ['25', '27', '29'], 1],
+  ['أي عضو يضخ الدم؟', ['الرئة', 'القلب', 'الكبد'], 1]
+];
+
+app.get('/api/points/me', requireLogin, requireApprovedTeam, (req, res) => {
+  res.json({ points: Number(req.currentUser.points || 0) });
+});
+
+app.get('/api/leaderboard', requireLogin, requireApprovedTeam, (req, res) => {
+  const users = readUsers().filter(u =>
+    u.status === 'approved' && ['boys', 'girls'].includes(u.team)
+  );
+
+  const teams = {
+    boys: users.filter(u => u.team === 'boys').reduce((n, u) => n + Number(u.points || 0), 0),
+    girls: users.filter(u => u.team === 'girls').reduce((n, u) => n + Number(u.points || 0), 0)
+  };
+
+  const members = users
+    .map(u => ({
+      username: u.username,
+      team: u.team,
+      points: Number(u.points || 0)
+    }))
+    .sort((a, b) => b.points - a.points)
+    .slice(0, 20);
+
+  res.json({ teams, members });
+});
+
+app.post('/api/quiz/start', requireLogin, requireApprovedTeam, (req, res) => {
+  if (!['boys', 'girls'].includes(req.currentUser.team)) {
+    return res.status(403).json({ error: 'يجب الانضمام لفريق أولاً' });
+  }
+
+  const selected = [...quizQuestions]
+    .sort(() => Math.random() - 0.5)
+    .slice(0, 5)
+    .map((q, i) => ({
+      id: crypto.randomUUID(),
+      text: q[0],
+      options: q[1],
+      correct: q[2]
+    }));
+
+  req.session.quiz = {
+    questions: selected,
+    index: 0,
+    answered: false
+  };
+
+  res.json({
+    questions: selected.map(({ id, text, options }) => ({ id, text, options }))
+  });
+});
+
+app.post('/api/quiz/answer', requireLogin, requireApprovedTeam, (req, res) => {
+  const quiz = req.session.quiz;
+  if (!quiz || !quiz.questions) {
+    return res.status(400).json({ error: 'ابدأ تحديًا جديدًا أولاً' });
+  }
+
+  if (quiz.answered) {
+    return res.status(409).json({ error: 'تمت الإجابة عن هذا السؤال بالفعل' });
+  }
+
+  const question = quiz.questions[quiz.index];
+  const questionId = String(req.body.questionId || '');
+  const answerIndex = Number(req.body.answerIndex);
+
+  if (!question || question.id !== questionId ||
+      !Number.isInteger(answerIndex) ||
+      answerIndex < 0 || answerIndex >= question.options.length) {
+    return res.status(400).json({ error: 'بيانات الإجابة غير صحيحة' });
+  }
+
+  quiz.answered = true;
+  const correct = answerIndex === question.correct;
+  let awarded = 0;
+
+  if (correct) {
+    const users = readUsers();
+    const user = users.find(u => u.id === req.currentUser.id);
+
+    if (!user || user.status !== 'approved' || user.team !== req.currentUser.team) {
+      return res.status(403).json({ error: 'الحساب غير مؤهل للحصول على النقاط' });
+    }
+
+    user.points = Number(user.points || 0) + 10;
+    awarded = 10;
+    saveJSON(usersFile, users);
+  }
+
+  quiz.index += 1;
+  const finished = quiz.index >= quiz.questions.length;
+
+  res.json({
+    correct,
+    points: awarded,
+    totalPoints: Number(readUsers().find(u => u.id === req.currentUser.id)?.points || 0),
+    finished
+  });
+});
+
+// ===== END BATTLE_SERVER_POINTS_V1 =====
 
 
 app.use(express.static(path.join(__dirname, 'public')));

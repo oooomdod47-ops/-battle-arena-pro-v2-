@@ -274,15 +274,55 @@ let team=localStorage.getItem('battleTeam')||'';
 let player=localStorage.getItem('battlePlayerName')||'لاعب جديد';
 let quizIndex=0,quizSet=[],answered=false,recording=false,recorder=null,recordBlob=null;
 
-function persist(){localStorage.setItem('battleData',JSON.stringify(data));render()}
-function addPoints(t,n,reason){
- if(!t)return alert('اختار فريقك الأول من الساحة');
- data.scores[t]+=n;
- data.history.unshift({team:t,points:n,reason,time:new Date().toLocaleString('ar-EG')});
- data.history=data.history.slice(0,40);
- persist();
- $('announcement').textContent='تمت إضافة '+n+' نقطة إلى '+(t==='boys'?'فريق الأولاد':'فريق البنات')+' بسبب '+reason;
+
+async function persist(){
+  render();
 }
+
+async function syncBattle(){
+  try {
+    const [pointsData, rankData] = await Promise.all([
+      fetch('/api/points/me', {credentials:'same-origin'}),
+      fetch('/api/leaderboard', {credentials:'same-origin'})
+    ]);
+
+    if (!pointsData.ok || !rankData.ok) return;
+
+    const points = await pointsData.json();
+    const rank = await rankData.json();
+
+    data.scores = rank.teams;
+    data.history = data.history || [];
+    window.battleMyPoints = Number(points.points || 0);
+
+    render();
+    if ($('profile').classList.contains('show')) renderProfile();
+
+    const members = rank.members || [];
+    const memberBox = $('history');
+    if (memberBox) {
+      memberBox.innerHTML = members.length
+        ? members.map((m,i) =>
+          '<div class="log">'+(i+1)+'. '+escapeBattle(m.username)+' — '+m.points+
+          ' نقطة '+(m.team==='boys'?'🔵':'💗')+'</div>'
+        ).join('')
+        : '<p>لا يوجد ترتيب بعد.</p>';
+    }
+  } catch(e) {
+    console.error('Battle sync:', e);
+  }
+}
+
+function escapeBattle(value){
+  return String(value).replace(/[&<>"']/g,c=>({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
+}
+
+async function addPoints(t,n,reason){
+  alert('النقاط تُمنح حاليًا من الأسئلة التي يتحقق منها السيرفر فقط.');
+}
+
 function chooseTeam(t){
  team=t;localStorage.setItem('battleTeam',t);
  document.body.classList.remove('boys','girls');document.body.classList.add(t);
@@ -316,42 +356,83 @@ function render(){
  $('vgg').style.width=(vt?data.votes.girls/vt*100:0)+'%';
  $('history').innerHTML=data.history.length?data.history.map(h=>'<div class="log">'+(h.team==='boys'?'🔵 الأولاد':'💗 البنات')+' +' +h.points+' نقطة — '+h.reason+'<br><small>'+h.time+'</small></div>').join(''):'<p>لا توجد نتائج بعد.</p>';
 }
-const questions=[
- ['ما عاصمة مصر؟',['القاهرة','الإسكندرية','أسوان'],0],
- ['كم عدد أيام الأسبوع؟',['5','7','10'],1],
- ['ما الكوكب الأحمر؟',['المريخ','الزهرة','زحل'],0],
- ['ناتج 9 × 8؟',['63','72','81'],1],
- ['ما أكبر محيط؟',['الهندي','الأطلسي','الهادئ'],2],
- ['كم ضلعًا للمثلث؟',['3','4','5'],0],
- ['ما الحيوان المعروف بملك الغابة؟',['الفيل','الأسد','الحصان'],1],
- ['ما لغة بناء صفحات الويب؟',['HTML','Python','SQL'],0],
- ['كم دقيقة في الساعة؟',['30','60','100'],1],
- ['ما أقرب نجم للأرض؟',['الشمس','سيريوس','النجم القطبي'],0],
- ['ما ناتج 12 + 15؟',['25','27','29'],1],
- ['أي عضو يضخ الدم؟',['الرئة','القلب','الكبد'],1]
-];
-function startQuiz(){
- quizSet=[...questions].sort(()=>Math.random()-.5).slice(0,5);quizIndex=0;loadQuestion();
+
+let serverQuiz = [];
+
+async function startQuiz(){
+  try {
+    const r = await fetch('/api/quiz/start', {
+      method:'POST',
+      credentials:'same-origin',
+      headers:{'Content-Type':'application/json'},
+      body:'{}'
+    });
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.error || 'تعذر بدء الأسئلة');
+
+    serverQuiz = d.questions || [];
+    quizSet = serverQuiz;
+    quizIndex = 0;
+    if(!quizSet.length) throw new Error('لا توجد أسئلة');
+    loadQuestion();
+  } catch(e) {
+    $('question').textContent = e.message;
+    $('answers').innerHTML = '';
+  }
 }
-function loadQuestion(){
- answered=false;let q=quizSet[quizIndex];
- $('qCount').textContent='السؤال '+(quizIndex+1)+' من '+quizSet.length;
- $('qBar').style.width=((quizIndex+1)/quizSet.length*100)+'%';
- $('question').textContent=q[0];$('qFeedback').textContent='';$('nextQ').style.display='none';
- $('answers').innerHTML='';
- q[1].forEach((v,i)=>{
-  let b=document.createElement('button');b.textContent=v;
-  b.onclick=()=>{
-   if(answered)return;answered=true;
-   [...$('answers').children].forEach(x=>x.disabled=true);
-   if(i===q[2]){b.classList.add('correct');$('qFeedback').textContent='إجابة صحيحة! +10 نقاط 🎉';addPoints(team,10,'إجابة صحيحة')}
-   else{b.classList.add('wrong');$('qFeedback').textContent='إجابة غير صحيحة. حظ أفضل في السؤال القادم!';}
-   $('nextQ').style.display='block';
-   $('nextQ').textContent=quizIndex===quizSet.length-1?'إنهاء التحدي':'السؤال التالي ➜';
-  };
-  $('answers').appendChild(b);
- });
+
+async function loadQuestion(){
+  answered = false;
+  const q = quizSet[quizIndex];
+  if(!q) return;
+
+  $('qCount').textContent = 'السؤال '+(quizIndex+1)+' من '+quizSet.length;
+  $('qBar').style.width = ((quizIndex+1)/quizSet.length*100)+'%';
+  $('question').textContent = q.text;
+  $('qFeedback').textContent = '';
+  $('nextQ').style.display = 'none';
+  $('answers').innerHTML = '';
+
+  q.options.forEach((v,i)=>{
+    const b = document.createElement('button');
+    b.textContent = v;
+    b.onclick = async ()=>{
+      if(answered) return;
+      answered = true;
+      [...$('answers').children].forEach(x=>x.disabled=true);
+
+      try {
+        const r = await fetch('/api/quiz/answer', {
+          method:'POST',
+          credentials:'same-origin',
+          headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({questionId:q.id,answerIndex:i})
+        });
+        const d = await r.json();
+        if(!r.ok) throw new Error(d.error || 'تعذر تسجيل الإجابة');
+
+        if(d.correct){
+          b.classList.add('correct');
+          $('qFeedback').textContent = 'إجابة صحيحة! +'+d.points+' نقاط 🎉';
+        } else {
+          b.classList.add('wrong');
+          $('qFeedback').textContent = 'إجابة غير صحيحة. حظ أفضل!';
+        }
+
+        window.battleMyPoints = Number(d.totalPoints || 0);
+        await syncBattle();
+      } catch(e) {
+        $('qFeedback').textContent = e.message;
+      }
+
+      $('nextQ').style.display = 'block';
+      $('nextQ').textContent = quizIndex===quizSet.length-1
+        ? 'إنهاء التحدي' : 'السؤال التالي ➜';
+    };
+    $('answers').appendChild(b);
+  });
 }
+
 $('nextQ').onclick=()=>{
  quizIndex++;
  if(quizIndex>=quizSet.length){$('question').textContent='🏆 انتهى التحدي!';$('answers').innerHTML='';$('nextQ').style.display='none';$('qFeedback').textContent='أحسنت! يمكنك بدء مجموعة جديدة.'}
@@ -369,6 +450,7 @@ function renderProfile(){
  $('profileName').textContent=player;$('nameInput').value=player==='لاعب جديد'?'':player;
  $('profileTeam').textContent=team==='boys'?'🔵 فريق الأولاد':team==='girls'?'💗 فريق البنات':'لم تختر فريقك';
  $('avatar').textContent=team==='boys'?'🛡️':team==='girls'?'👑':'⚔️';
+ pts = Number(window.battleMyPoints ?? pts);
  $('myPoints').textContent=pts.toLocaleString();$('myLevel').textContent=Math.floor(pts/50)+1;
  $('profileRank').textContent=pts>=1000?'👑 أسطورة':pts>=500?'💎 محترف':pts>=200?'🔥 ذهبي':pts>=50?'⚡ فضي':'🌟 مبتدئ';
  let achievements=[['🎮 أول دخول',true],['⭐ 50 نقطة',pts>=50],['🔥 200 نقطة',pts>=200],['💎 500 نقطة',pts>=500],['👑 1000 نقطة',pts>=1000]];
@@ -394,13 +476,14 @@ $('recordBtn').onclick=async()=>{
   recorder.stop();recording=false;$('recordBtn').textContent='🔴 ابدأ التسجيل';$('recordStatus').textContent='تم التسجيل! استمع لصوتك.';
  }
 };
-$('singPoint').onclick=()=>{addPoints(team,5,'المشاركة في تحدي الغناء');$('singPoint').disabled=true};
+$('singPoint').onclick=()=>{alert('المشاركة الصوتية لا تمنح نقاطًا حاليًا.')};
 $('reset').onclick=()=>{
  if(confirm('هل تريد مسح جميع النقاط والتصويتات والسجل؟ لا يمكن التراجع.')){
   data={scores:{boys:0,girls:0},votes:{boys:0,girls:0},history:[]};persist();
  }
 };
 render();
+if(window.battleCurrentUser) syncBattle();
 if(team){document.body.classList.add(team);$('teamScreen').style.display='none';$('teamMessage').textContent=team==='boys'?'🔵 أنت ضمن فريق الأولاد':'💗 أنت ضمن فريق البنات'}
 else $('teamScreen').style.display='flex';
 startQuiz();
